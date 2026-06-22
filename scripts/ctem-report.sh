@@ -141,7 +141,8 @@ for e in exploited:
     print(json.dumps(e))
 " 2>/dev/null)
 
-    KEV_COUNT=$(echo "$ACTIVELY_EXPLOITED" | grep -c "cve" 2>/dev/null || echo "0")
+    KEV_COUNT=$(echo "$ACTIVELY_EXPLOITED" | grep -c "cve" || true)
+    KEV_COUNT=${KEV_COUNT:-0}
 
     if [ "$JSON_OUTPUT" = false ]; then
         echo ""

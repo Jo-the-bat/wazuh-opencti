@@ -40,11 +40,11 @@ jobs:
           pip install 'bandit[sarif]' -q
           # B108: hardcoded tmp, B110: try/except/pass, B112: try/except/continue
           # These are acceptable in this integration script context
-          bandit -r config/wazuh_integrations/custom-opencti.py \
+          bandit -r config/wazuh_integrations/custom-opencti.py config/wazuh_integrations/custom-shuffle.py \
             -s B108,B110,B112 \
             -f txt || true
           # Generate SARIF output for GitHub Security tab
-          bandit -r config/wazuh_integrations/custom-opencti.py \
+          bandit -r config/wazuh_integrations/custom-opencti.py config/wazuh_integrations/custom-shuffle.py \
             -s B108,B110,B112 \
             -f sarif -o bandit.sarif || true
           # Create empty SARIF if bandit produced no output
@@ -52,7 +52,7 @@ jobs:
             echo '{"$schema":"https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json","version":"2.1.0","runs":[{"tool":{"driver":{"name":"Bandit","rules":[]}},"results":[]}]}' > bandit.sarif
           fi
           # Fail only on high severity
-          bandit -r config/wazuh_integrations/custom-opencti.py \
+          bandit -r config/wazuh_integrations/custom-opencti.py config/wazuh_integrations/custom-shuffle.py \
             -s B108,B110,B112 \
             -ll
       - name: Upload Bandit results to GitHub Security

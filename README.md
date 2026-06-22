@@ -49,7 +49,7 @@ Production-ready Docker Compose deployment of a complete security operations sta
 | **Wazuh** | manager, indexer, dashboard | SIEM/XDR with mutual TLS |
 | **OpenCTI** | platform, 3 workers, Elasticsearch, Redis, RabbitMQ, MinIO | Threat intelligence |
 | **Shuffle** | backend, frontend, orborus, OpenSearch | Security automation |
-| **Connectors** | MITRE, URLhaus, CISA KEV, ThreatFox, OpenCTI Datasets | Threat feeds (free) |
+| **Connectors** | MITRE, URLhaus, CISA KEV, ThreatFox, OpenCTI Datasets, VX Vault, DISARM | Threat feeds (free) |
 | **Integration** | wazuh-connector, custom-opencti scripts | Bidirectional enrichment |
 | **Nginx** | reverse proxy | HTTPS termination |
 
@@ -58,7 +58,7 @@ Production-ready Docker Compose deployment of a complete security operations sta
 ### Prerequisites
 
 - Docker Engine 20.10+ with the `docker compose` plugin (Compose v2.x or later)
-- Host tools: `bash`, `curl`, `openssl`, `jq` — used by `setup.sh`, the smoke test, and the healthcheck monitor (`apt install jq` / `brew install jq` if missing)
+- Host tools: `bash`, `curl`, `openssl` — used by `setup.sh` and the smoke test; `jq` — used by the healthcheck monitor (`apt install jq` / `brew install jq` if missing)
 - 32 GB RAM minimum, ~40 GB recommended (the full stack reserves ~34 GB across containers — see [Resource Requirements](#resource-requirements))
 - `vm.max_map_count >= 262144`:
   ```bash
@@ -123,7 +123,7 @@ Bidirectional enrichment works out of the box:
 
 2. **OpenCTI -> Wazuh**: The `wazuh-connector` enrichment connector searches Wazuh alerts when viewing indicators in OpenCTI, creating STIX sightings.
 
-3. **Active Response**: When an IOC is confirmed by OpenCTI (level 12), Wazuh automatically blocks the source IP via `firewall-drop` for 30 minutes. Also auto-blocks brute-force attackers (1 hour) and high-severity IDS alerts (30 minutes). All blocks auto-expire.
+3. **Active Response**: When an IOC is confirmed by OpenCTI (rules 100212/100213, level 12), Wazuh automatically blocks the source IP via `firewall-drop` for 30 minutes. Also auto-blocks SSH brute-force (rule 5763 → `host-deny`, 1 hour), Stormshield firewall brute-force (rule 103009 → `firewall-drop`, 1 hour), and high-severity IDS alerts (level 10+ → `firewall-drop`, 30 minutes). All blocks auto-expire.
 
 ### Wazuh -> Shuffle (automatic)
 
@@ -185,12 +185,13 @@ Generate a prioritized vulnerability report that cross-references Wazuh-detected
 bash scripts/ctem-report.sh
 ```
 
-The report covers the 5 CTEM stages:
+The report covers the CTEM stages:
 1. **Scoping** — enrolled agents and attack surface
 2. **Discovery** — CVEs detected by Wazuh vulnerability scanning
 3. **Prioritization** — cross-reference with CISA KEV to flag actively exploited CVEs
 4. **Threat landscape** — IOC counts, ATT&CK coverage from OpenCTI
-5. **Recommendations** — actionable next steps
+5. **Mobilization** — auto-create OpenCTI incident/remediation cases for actively exploited CVEs
+6. **Recommendations** — actionable next steps
 
 Schedule weekly: `0 6 * * 1 cd /path/to/wazuh-opencti && bash scripts/ctem-report.sh >> /var/log/ctem-report.log`
 

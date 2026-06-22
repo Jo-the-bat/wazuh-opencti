@@ -27,26 +27,30 @@ fi
 WEBHOOK_URL=$(echo "$WEBHOOK_URL" | sed 's|https://localhost:[0-9]*/|http://shuffle-backend:5001/|')
 echo "Webhook URL: $WEBHOOK_URL"
 
-# Update ossec.conf: uncomment the Shuffle integration and set the URL
+# setup.sh already wires the custom-shuffle integration automatically. This
+# script is the manual override: it re-points the existing <name>custom-shuffle</name>
+# block's hook_url to a different Shuffle workflow/webhook. We patch BOTH the
+# host template (config/wazuh_cluster/wazuh_manager.conf — the source of truth
+# the manager re-copies into ossec.conf on every start) AND the running
+# in-container config, then restart. Patching only the container would be
+# reverted by the restart.
 echo "Configuring Wazuh manager..."
-docker compose exec -T wazuh.manager bash -c "
-# Uncomment the Shuffle integration block
-sed -i '
-    /<!-- <integration>/,/<\/integration> -->/{
-        s/<!-- <integration>/<integration>/
-        s/<\/integration> -->/<\/integration>/
-    }
-' /var/ossec/etc/ossec.conf
 
-# Set the webhook URL
-sed -i 's|<hook_url>SHUFFLE_WEBHOOK_URL</hook_url>|<hook_url>$WEBHOOK_URL</hook_url>|' /var/ossec/etc/ossec.conf
-sed -i 's|<hook_url>http://shuffle-backend.*</hook_url>|<hook_url>$WEBHOOK_URL</hook_url>|' /var/ossec/etc/ossec.conf
+HOST_CONF="config/wazuh_cluster/wazuh_manager.conf"
+if [ -f "$HOST_CONF" ]; then
+    sed -i "s|<hook_url>http://shuffle-backend[^<]*</hook_url>|<hook_url>${WEBHOOK_URL}</hook_url>|" "$HOST_CONF"
+else
+    echo "  WARNING: $HOST_CONF not found — patching the running container only." >&2
+fi
+
+docker compose exec -T wazuh.manager bash -c "
+sed -i 's|<hook_url>http://shuffle-backend[^<]*</hook_url>|<hook_url>${WEBHOOK_URL}</hook_url>|' /var/ossec/etc/ossec.conf
 "
 
 # Verify
 echo ""
 echo "Integration config:"
-docker compose exec -T wazuh.manager grep -A 5 "shuffle" /var/ossec/etc/ossec.conf | head -6
+docker compose exec -T wazuh.manager grep -A 5 "custom-shuffle" /var/ossec/etc/ossec.conf | head -6
 
 # Restart manager
 echo ""

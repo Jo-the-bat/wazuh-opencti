@@ -3,7 +3,6 @@ node.name: "wazuh.indexer"
 cluster.name: "wazuh-cluster"
 discovery.type: single-node
 
-node.max_local_storage_nodes: "3"
 path.data: /var/lib/wazuh-indexer
 path.logs: /var/log/wazuh-indexer
 

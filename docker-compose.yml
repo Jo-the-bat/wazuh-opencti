@@ -8,8 +8,12 @@ x-proxy-env: &proxy-env
   - path: proxy.env
     required: false
 
+# Liveness probe shared by the OpenCTI worker and every connector. Matches the
+# python interpreter rather than a specific script name (main.py / worker.py /
+# connector.py / `python -m src` all differ across connector images), so it
+# stays correct regardless of the per-image entrypoint filename.
 x-connector-healthcheck: &connector-healthcheck
-  test: ["CMD-SHELL", "pgrep -f 'main.py' || exit 1"]
+  test: ["CMD-SHELL", "pgrep -f 'python' || exit 1"]
   interval: 60s
   timeout: 5s
   retries: 5
@@ -1010,6 +1014,9 @@ services:
     restart: always
     profiles: ["monitoring"]
     logging: *default-logging
+    # no-new-privileges is safe for cadvisor; caps are left intact because it
+    # reads host cgroup/proc metadata which can need capabilities on some kernels.
+    security_opt: ["no-new-privileges:true"]
     deploy: { resources: { limits: { memory: 512M, cpus: "0.50" } } }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
@@ -1031,6 +1038,8 @@ services:
     restart: always
     profiles: ["monitoring"]
     logging: *default-logging
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     deploy: { resources: { limits: { memory: 512M, cpus: "0.50" } } }
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}

@@ -62,7 +62,7 @@ for backup_file in "${BACKUP_DIR}"/vol_*.tar.gz; do
     docker run --rm \
         -v "${FULL_VOL}:/target" \
         -v "$(realpath "$backup_file"):/backup.tar.gz:ro" \
-        alpine sh -c "rm -rf /target/* && tar xzf /backup.tar.gz -C /target"
+        alpine sh -c "find /target -mindepth 1 -delete && tar xzf /backup.tar.gz -C /target"
 done
 echo "  Done."
 
