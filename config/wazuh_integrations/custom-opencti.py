@@ -254,7 +254,7 @@ def add_context(source_event, event):
             if 'answers' in source_event['data']['dns']:
                 event['opencti']['source']['queryResults'] = ';'.join(map(lambda x:x['data'], source_event['data']['dns']['answers']))
         if 'alert' in source_event['data']:
-            event['opencti']['source']['source_event'] = {}
+            event['opencti']['source']['alert'] = {}
             for key in ['action', 'category', 'signature', 'signature_id']:
                 if key in source_event['data']['alert']:
                     event['opencti']['source']['alert'][key] = source_event['data']['alert'][key]

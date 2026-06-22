@@ -147,10 +147,13 @@ PROMETHEUS_VERSION=v3.11.0
 CADVISOR_VERSION=v0.56.2
 GRAFANA_VERSION=12.4.2
 GRAFANA_ADMIN_PASSWORD=$(generate_password 16)
+GRAFANA_PORT=4443
+
+# --- Suricata Network IDS (optional, activate with: docker compose --profile suricata up -d) ---
+#SURICATA_VERSION=7.0.10      # Defaults to 7.0.10 if unset
 
 # --- Notifications (optional) ---
 SMTP_HOSTNAME=localhost       # Change to real SMTP server for email alerts
-SMTP_PORT=25
 #SMTP_AUTH_USER=             # Uncomment if SMTP requires authentication
 #SMTP_AUTH_PASS=
 ALERT_EMAIL_FROM=wazuh@localhost
@@ -218,6 +221,14 @@ WYEOF
 # --- wazuh_manager.conf (with real OpenCTI token) ---
 mkdir -p config/wazuh_cluster
 WAZUH_CLUSTER_KEY=$(openssl rand -hex 16)
+# Only enable email notifications when a real SMTP server is configured. The
+# default SMTP_HOSTNAME=localhost has no MTA, so leaving notifications on would
+# spam integratord/maild with delivery errors. Gate it like the Slack block.
+if [ "${SMTP_HOSTNAME:-localhost}" != "localhost" ]; then
+    EMAIL_NOTIFICATION=yes
+else
+    EMAIL_NOTIFICATION=no
+fi
 cat > config/wazuh_cluster/wazuh_manager.conf << WMEOF
 <ossec_config>
   <global>
@@ -225,7 +236,7 @@ cat > config/wazuh_cluster/wazuh_manager.conf << WMEOF
     <alerts_log>yes</alerts_log>
     <logall>yes</logall>
     <logall_json>yes</logall_json>
-    <email_notification>yes</email_notification>
+    <email_notification>${EMAIL_NOTIFICATION}</email_notification>
     <smtp_server>${SMTP_HOSTNAME}</smtp_server>
     <email_from>${ALERT_EMAIL_FROM}</email_from>
     <email_to>${ALERT_EMAIL_TO}</email_to>
@@ -326,11 +337,15 @@ cat > config/wazuh_cluster/wazuh_manager.conf << WMEOF
     <timeout_allowed>yes</timeout_allowed>
   </command>
 
-  <!-- Block source IP for 30 minutes when OpenCTI confirms a known IOC (level 12) -->
+  <!-- Block source IP for 30 minutes only on a CONFIRMED OpenCTI IOC match
+       (rules 100212/100213, level 12). The <level> filter excludes the level-10
+       "possible/related/partial" rules 100214/100215 so uncertain matches do
+       not auto-block. -->
   <active-response>
     <command>firewall-drop</command>
     <location>local</location>
     <rules_group>opencti_alert</rules_group>
+    <level>12</level>
     <timeout>1800</timeout>
   </active-response>
 
@@ -397,7 +412,7 @@ cat >> config/wazuh_cluster/wazuh_manager.conf << WMEOF2
 
   <integration>
     <name>custom-opencti</name>
-    <group>sysmon_eid1_detections,sysmon_eid3_detections,sysmon_eid7_detections,sysmon_eid22_detections,syscheck_file,osquery_file,ids,sysmon_process-anomalies,audit_command,fortigate,stormshield,attack</group>
+    <group>sysmon_eid1_detections,sysmon_eid3_detections,sysmon_eid7_detections,sysmon_eid22_detections,syscheck_file,osquery_file,ids,sysmon_process-anomalies,audit_command,fortigate,stormshield,attack,firewall</group>
     <alert_format>json</alert_format>
     <api_key>${OPENCTI_ADMIN_TOKEN}</api_key>
     <hook_url>http://opencti:8080/graphql</hook_url>
@@ -486,7 +501,8 @@ chmod 755 config/wazuh_indexer_ssl_certs/ 2>/dev/null || true
 chmod 644 config/wazuh_indexer_ssl_certs/* 2>/dev/null || true
 # Integration scripts must be world-readable+executable because wazuh-integratord
 # runs as UID 999 (wazuh) but bind-mounted files are owned by host UID
-chmod 755 config/wazuh_integrations/custom-opencti config/wazuh_integrations/custom-opencti.py 2>/dev/null || true
+chmod 755 config/wazuh_integrations/custom-opencti config/wazuh_integrations/custom-opencti.py \
+          config/wazuh_integrations/custom-shuffle config/wazuh_integrations/custom-shuffle.py 2>/dev/null || true
 echo "  Done."
 
 # ------------------------------------------
@@ -740,24 +756,20 @@ print(json.dumps(wf))
 ")" 2>/dev/null | python3 -c "import sys,json; r=json.load(sys.stdin); print('  Workflow updated with triage actions.' if r.get('id') else '  WARNING: Could not update workflow.')" 2>/dev/null
 
     echo "  Configuring Wazuh → Shuffle integration..."
-    # Substitute real values into both placeholders. The integration uses the
+    # Substitute real values into the placeholders in the host template
+    # (config/wazuh_cluster/wazuh_manager.conf). The integration uses the
     # custom-shuffle script (config/wazuh_integrations/custom-shuffle{,.py}),
     # which sends the alert with an "Authorization: Bearer <api_key>" header
     # — the vendor `shuffle` integration does not, so direct calls to
     # /api/v1/workflows/<id>/execute would fail with HTTP 403.
     #
-    # Patch BOTH the runtime config (so the integration starts working
-    # immediately) AND the host template file (config/wazuh_cluster/
-    # wazuh_manager.conf), which the manager image's cont-init mount_files
-    # copies into /var/ossec/etc/ossec.conf on container start. Without the
-    # host-file patch, restoring from backup or any container recreation
-    # would silently revert the integration to placeholders.
+    # Patching only the host template is sufficient and authoritative: the
+    # manager image's cont-init mount_files copies it into
+    # /var/ossec/etc/ossec.conf on every container start, and the unconditional
+    # `docker compose restart wazuh.manager` below re-runs that copy. A separate
+    # in-container sed would just be overwritten by that restart, so it is omitted.
     sed -i "s|SHUFFLE_WEBHOOK_URL_PLACEHOLDER|${SHUFFLE_EXEC_URL}|" config/wazuh_cluster/wazuh_manager.conf
     sed -i "s|SHUFFLE_API_KEY_PLACEHOLDER|${SHUFFLE_DEFAULT_APIKEY}|" config/wazuh_cluster/wazuh_manager.conf
-    docker compose exec -T wazuh.manager bash -c "
-sed -i 's|SHUFFLE_WEBHOOK_URL_PLACEHOLDER|${SHUFFLE_EXEC_URL}|' /var/ossec/etc/ossec.conf
-sed -i 's|SHUFFLE_API_KEY_PLACEHOLDER|${SHUFFLE_DEFAULT_APIKEY}|' /var/ossec/etc/ossec.conf
-"
     echo "  Wazuh → Shuffle integration configured."
 else
     echo "  WARNING: Could not create Shuffle workflow. Configure manually." >&2

@@ -39,6 +39,12 @@ echo "  Deployment Smoke Test"
 echo "============================================"
 echo ""
 
+# Tooling sanity: the syslog-injection (514/udp) and listening-port checks below
+# rely on `nc` (netcat) and `ss` (iproute2) on the host. Warn loudly if either
+# is missing so a tooling gap is not silently mistaken for a deployment failure.
+command -v nc >/dev/null 2>&1 || warn "nc (netcat) not found on host — syslog-injection rule-fire checks will FAIL"
+command -v ss >/dev/null 2>&1 || warn "ss (iproute2) not found on host — listening-port checks will report false FAILs"
+
 # --- 1. Container health ---
 # `docker compose ps` (no -a) only lists running containers, so a service
 # that exited would silently drop out of TOTAL and the ratio would still look
@@ -304,11 +310,14 @@ if edges:
 " 2>/dev/null || true)
 
     if [ -n "$IOC_URL_E2E" ]; then
-        # Count existing OpenCTI alerts and Shuffle calls before injection
-        BEFORE_COUNT=$(docker compose exec -T wazuh.manager \
-            grep -cE '"id":"10021[2-5]"' /var/ossec/logs/alerts/alerts.json 2>/dev/null || echo 0)
-        SHUFFLE_BEFORE=$(docker compose exec -T wazuh.manager \
-            grep -c shuffle /var/ossec/logs/integrations.log 2>/dev/null || echo 0)
+        # Count existing OpenCTI alerts before injection. Use the same guarded
+        # pattern as the syslog checks below: `grep -c ... || true` keeps grep's
+        # own single "0" line, whereas `|| echo 0` appends a SECOND "0" line on
+        # no-match (grep exits 1), yielding a two-line value that breaks `-gt`.
+        BEFORE_COUNT=$(docker compose exec -T wazuh.manager bash -c \
+            "grep -cE '\"id\":\"10021[2-5]\"' /var/ossec/logs/alerts/alerts.json 2>/dev/null || true" \
+            | tr -d '\r' | head -1)
+        BEFORE_COUNT=${BEFORE_COUNT:-0}
 
         # Inject a realistic audit EXECVE event via the analysisd queue socket.
         # This exercises the FULL pipeline:
@@ -335,8 +344,10 @@ sock.close()
         PIPELINE_PASS=false
         for i in $(seq 1 12); do
             sleep 5
-            AFTER_COUNT=$(docker compose exec -T wazuh.manager \
-                grep -cE '"id":"10021[2-5]"' /var/ossec/logs/alerts/alerts.json 2>/dev/null || echo 0)
+            AFTER_COUNT=$(docker compose exec -T wazuh.manager bash -c \
+                "grep -cE '\"id\":\"10021[2-5]\"' /var/ossec/logs/alerts/alerts.json 2>/dev/null || true" \
+                | tr -d '\r' | head -1)
+            AFTER_COUNT=${AFTER_COUNT:-0}
             if [ "$AFTER_COUNT" -gt "$BEFORE_COUNT" ]; then
                 PIPELINE_PASS=true
                 break
@@ -1036,7 +1047,7 @@ UPGRADE_BACKUP_FILES=$(ls "$UPGRADE_LATEST_BACKUP" 2>/dev/null | wc -l)
 # upgrade.sh sometimes hits a transient network/registry blip (with
 # pipefail, that escalates to a non-zero exit even though every container
 # is still healthy). A genuine upgrade.sh regression would either break
-# the backup (file count < 19) or leave the stack < 28 healthy.
+# the backup (file count < 19) or leave the stack < 26 healthy.
 UPGRADE_HEALTHY=$(docker compose ps -a --format "{{.Status}}" 2>/dev/null | grep -c "healthy" || true)
 UPGRADE_TOTAL=$(docker compose ps -a --format "{{.Status}}" 2>/dev/null | wc -l)
 if [ "$UPGRADE_BACKUPS_AFTER" -gt "$UPGRADE_BACKUPS_BEFORE" ] && \

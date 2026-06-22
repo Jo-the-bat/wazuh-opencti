@@ -4,7 +4,7 @@
 
 Docker Compose deployment of **Wazuh** (SIEM/XDR) + **OpenCTI** (Cyber Threat Intelligence) with HTTPS, bidirectional threat intel integration, and automated threat feed ingestion.
 
-## Architecture (28 default + 8 optional containers)
+## Architecture (26 default + 8 optional compose services; 28 default containers with opencti-worker ×3)
 
 - **Wazuh Stack**: manager (4.14.4), indexer (OpenSearch), dashboard — mutual TLS
 - **OpenCTI Stack**: platform (6.9.28), 3 workers, Elasticsearch 8.19.13, Redis, RabbitMQ 4.2.5, MinIO
@@ -22,16 +22,17 @@ Docker Compose deployment of **Wazuh** (SIEM/XDR) + **OpenCTI** (Cyber Threat In
 
 2. **OpenCTI → Wazuh** (`ghcr.io/misje/opencti-wazuh-connector:0.3.0`): Enrichment connector searches Wazuh alerts when viewing indicators, creates STIX sightings.
 
-3. **Active Response**: When the OpenCTI integration confirms a known IOC (rules 100212/100213, group `opencti_alert`), `firewall-drop` auto-blocks the source IP for 30 minutes. Also responds to brute-force attacks (rule 5763 → `host-deny` for 1 hour) and high-severity IDS alerts (level 10+ → `firewall-drop` for 30 minutes). All blocks auto-expire.
+3. **Active Response**: When the OpenCTI integration confirms a known IOC (rules 100212/100213, group `opencti_alert`, level 12), `firewall-drop` auto-blocks the source IP for 30 minutes. Also responds to SSH brute-force (rule 5763 → `host-deny` for 1 hour), Stormshield firewall brute-force (rule 103009 → `firewall-drop` for 1 hour), and high-severity IDS alerts (group `ids`, level 10+ → `firewall-drop` for 30 minutes). All blocks auto-expire.
 
 ## Key Files
 
 ```
 docker-compose.yml                # All services (26 default + 8 optional) with healthchecks, resource limits
+                                  # (opencti-worker has replicas: 3, so 26 services = 28 default containers)
 setup.sh                          # Full automated setup: passwords, certs, config, deploy
 generate-indexer-certs.yml        # Wazuh TLS cert generation
 scripts/
-  test-deployment.sh              # 52-point smoke test (E2E pipeline, active response, ISM, connectors, shards, Shuffle)
+  test-deployment.sh              # Comprehensive smoke test (E2E pipeline, active response, ISM, connectors, shards, Shuffle)
   ctem-report.sh                  # CTEM report: cross-ref Wazuh CVEs with CISA KEV
   configure-shuffle.sh            # Manual Shuffle webhook config (optional, setup.sh auto-configures)
   healthcheck-monitor.sh          # Container health monitoring
@@ -44,13 +45,16 @@ config/
   nginx/
     opencti.conf                   # HTTPS reverse proxy with WebSocket
   wazuh_integrations/
-    custom-opencti                 # Shell wrapper (bind-mounted into manager)
-    custom-opencti.py              # Python integration script
+    custom-opencti                 # Shell wrapper for the OpenCTI integration (bind-mounted into manager)
+    custom-opencti.py              # Python script: Wazuh→OpenCTI IOC lookup
+    custom-shuffle                 # Shell wrapper for the Shuffle forwarder (bind-mounted into manager)
+    custom-shuffle.py              # Python script: forwards level 3+ alerts to a Shuffle workflow (Bearer auth)
   wazuh_decoders/
-    stormshield_decoders.xml       # Stormshield SNS firewall decoder (60+ fields)
+    stormshield_decoders.xml       # Stormshield SNS firewall decoder (51 fields)
   wazuh_rules/
     opencti_rules.xml              # Custom rules for OpenCTI alerts (100210-100215)
     stormshield_rules.xml          # Stormshield firewall rules (103000-103011)
+    correlation_rules.xml          # Cross-event correlation rules (104000-104044)
   filebeat/
     2-custom-filebeat              # s6 init script: enables Filebeat archives on every start
 ```
@@ -75,11 +79,12 @@ config/
 | 514/udp | Syslog |
 | 55000 | Wazuh REST API |
 | 3443 | Shuffle SOAR (HTTPS via Nginx) |
+| 4443 | Grafana (HTTPS via Nginx, monitoring profile) |
 
 ## Shuffle SOAR Integration
 
 Shuffle provides no-code security automation workflows. The Wazuh → Shuffle integration is **automatically configured** by `setup.sh`:
-- Creates a "Wazuh Alerts" workflow via the Shuffle API
+- Creates a "Wazuh Alert Triage" workflow via the Shuffle API
 - Configures Wazuh integratord to send level 3+ alerts to Shuffle via direct workflow execution (`/api/v1/workflows/{id}/execute`)
 - Uses `SHUFFLE_DEFAULT_APIKEY` for authentication
 
@@ -100,7 +105,7 @@ The `proxy.env` file is loaded by all internet-facing services (connectors, Open
 
 ```bash
 bash setup.sh                                    # Full setup (idempotent)
-bash scripts/test-deployment.sh                  # 52-point smoke test
+bash scripts/test-deployment.sh                  # Comprehensive smoke test
 bash scripts/ctem-report.sh                      # CTEM vulnerability report
 bash scripts/configure-shuffle.sh <webhook-url>  # Wire Wazuh to Shuffle
 docker compose up -d                             # Start all default services
@@ -116,7 +121,7 @@ docker compose logs -f <service>                 # Tail logs
 ## Firewall Support
 
 - **FortiGate**: built-in decoders and rules (FortiOS 3.0–7.x, rule 81629+)
-- **Stormshield SNS**: custom decoders (60+ fields) and rules (103000–103011) in `config/wazuh_decoders/` and `config/wazuh_rules/`
+- **Stormshield SNS**: custom decoders (51 fields) and rules (103000–103011) in `config/wazuh_decoders/` and `config/wazuh_rules/`
 - **Palo Alto, pfSense, Sophos, Check Point**: built-in Wazuh decoders
 
 To connect any firewall: configure syslog forwarding to `<wazuh-server>:514/udp`.
@@ -137,7 +142,7 @@ To connect any firewall: configure syslog forwarding to `<wazuh-server>:514/udp`
 
 ## Security Hardening (ANSSI-FT-082 / CIS Docker Benchmark)
 
-- **`no-new-privileges`** on 30/32 containers (CIS 5.25); Shuffle backend/orborus excluded (Docker socket)
+- **`no-new-privileges`** on 32/34 services (CIS 5.25); only shuffle-backend/orborus excluded (need the Docker socket)
 - **`cap_drop: ALL`** on 23/26 base services with minimal `cap_add` per service (ANSSI R8-)
 - **CPU + memory limits** on all 34 services (ANSSI R10/R11)
 - **Read-only root filesystem** on nginx with tmpfs for cache (ANSSI R12)

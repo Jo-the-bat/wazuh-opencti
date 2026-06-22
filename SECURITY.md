@@ -31,7 +31,7 @@ You can expect:
 This deployment implements the following security measures. See the [Security Hardening wiki page](https://github.com/Jo-the-bat/wazuh-opencti/wiki/Security-Hardening) for full details.
 
 ### Container Security
-- **`no-new-privileges`** on 30/32 containers (CIS Docker Benchmark 5.25)
+- **`no-new-privileges`** on 32/34 services (CIS Docker Benchmark 5.25); only `shuffle-backend`/`shuffle-orborus` excluded (Docker socket)
 - **`cap_drop: ALL`** on 23/26 base services with minimal `cap_add` (ANSSI R8-)
 - **CPU and memory limits** on all 34 services (ANSSI R10/R11)
 - **Read-only root filesystem** on Nginx with tmpfs for writable paths (ANSSI R12)
@@ -67,7 +67,7 @@ This deployment implements the following security measures. See the [Security Ha
 ### Data Protection
 - **Read-only config mounts** — all bind-mounted configs and certs use `:ro`
 - **Log rotation** — JSON file driver with size limits prevents disk exhaustion
-- **Index lifecycle** — 90-day retention on all Wazuh indices (auto-delete)
+- **Index lifecycle (ISM)** — alerts/archives: hot 90d → warm (read-only) → delete at 1 year; monitoring/statistics: delete at 30 days
 - **Elasticsearch authentication** — `xpack.security.enabled: true`
 - **Redis authentication** — `requirepass` with randomized password
 

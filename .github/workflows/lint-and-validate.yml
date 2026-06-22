@@ -24,8 +24,10 @@ jobs:
             scripts/test-deployment.sh \
             scripts/ctem-report.sh \
             scripts/configure-shuffle.sh
-          # Upstream wrapper script — exclude word splitting (SC2046) and cd (SC2164)
-          shellcheck -S warning -s sh -e SC2046,SC2164 config/wazuh_integrations/custom-opencti
+          # Integration wrapper scripts — exclude word splitting (SC2046) and cd (SC2164)
+          shellcheck -S warning -s sh -e SC2046,SC2164 \
+            config/wazuh_integrations/custom-opencti \
+            config/wazuh_integrations/custom-shuffle
       - name: ShellCheck (SARIF)
         if: always()
         run: |
@@ -82,10 +84,12 @@ jobs:
           python-version: "3.x"
       - name: Check syntax and lint
         run: |
-          python -m py_compile config/wazuh_integrations/custom-opencti.py
+          python -m py_compile config/wazuh_integrations/custom-opencti.py \
+                               config/wazuh_integrations/custom-shuffle.py
           pip install flake8 -q
           # Upstream code style — only check for real errors (F-codes), not style
           flake8 config/wazuh_integrations/custom-opencti.py \
+                 config/wazuh_integrations/custom-shuffle.py \
             --max-line-length=250 \
             --select=E9,F63,F7,F82
 

@@ -77,13 +77,19 @@ ALERT_DETAIL="Unhealthy: ${UNHEALTHY[*]:-none}. Stopped: ${STOPPED[*]:-none}."
 
 # Webhook alert (Shuffle, Slack, Teams, generic)
 if [ -n "$ALERT_WEBHOOK_URL" ]; then
+    # Encode the service-name arrays as proper JSON, mapping the empty case to []
+    # (a bare `printf '%s\n' "${ARR[@]:-}"` would otherwise yield [""]).
+    if [ ${#UNHEALTHY[@]} -eq 0 ]; then UNHEALTHY_JSON='[]'; else
+        UNHEALTHY_JSON=$(printf '%s\n' "${UNHEALTHY[@]}" | jq -R . | jq -s -c .); fi
+    if [ ${#STOPPED[@]} -eq 0 ]; then STOPPED_JSON='[]'; else
+        STOPPED_JSON=$(printf '%s\n' "${STOPPED[@]}" | jq -R . | jq -s -c .); fi
     PAYLOAD=$(jq -n \
         --arg text "$ALERT_MSG" \
         --arg detail "$ALERT_DETAIL" \
         --arg host "$HOSTNAME_LABEL" \
         --arg time "$TIMESTAMP" \
-        --argjson unhealthy "$(printf '%s\n' "${UNHEALTHY[@]:-}" | jq -R . | jq -s .)" \
-        --argjson stopped "$(printf '%s\n' "${STOPPED[@]:-}" | jq -R . | jq -s .)" \
+        --argjson unhealthy "$UNHEALTHY_JSON" \
+        --argjson stopped "$STOPPED_JSON" \
         '{text: $text, detail: $detail, host: $host, timestamp: $time, unhealthy: $unhealthy, stopped: $stopped}')
 
     if curl -sf -X POST "$ALERT_WEBHOOK_URL" \

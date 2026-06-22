@@ -50,24 +50,13 @@ VOLUMES=(
     shuffle-files
 )
 
-# --- Back up Elasticsearch via snapshot API (online, no downtime) ---
-echo "[2/4] Backing up Elasticsearch data..."
+# --- Source .env (deployment settings; harmless if unused by the steps below) ---
+echo "[2/4] Preparing volume backup..."
 set -a; source .env 2>/dev/null; set +a
-
-# Try ES snapshot API first (online backup)
-if docker compose exec -T elasticsearch curl -sf \
-    -u "elastic:${ELASTIC_PASSWORD}" \
-    -X PUT "http://localhost:9200/_snapshot/backup" \
-    -H "Content-Type: application/json" \
-    -d '{"type":"fs","settings":{"location":"/usr/share/elasticsearch/data/backup"}}' \
-    2>/dev/null | grep -q "acknowledged"; then
-    docker compose exec -T elasticsearch curl -sf \
-        -u "elastic:${ELASTIC_PASSWORD}" \
-        -X PUT "http://localhost:9200/_snapshot/backup/snap_$(date +%Y%m%d)?wait_for_completion=true" \
-        2>/dev/null | grep -q "SUCCESS" && echo "  Elasticsearch snapshot created." || echo "  Elasticsearch snapshot failed, will use volume backup."
-else
-    echo "  Elasticsearch snapshot API unavailable, will use volume backup."
-fi
+# Note: Elasticsearch/OpenSearch data is captured by the esdata/wazuh-indexer-data
+# volume tars below. We deliberately do not use the ES snapshot API here — it
+# requires `path.repo` to be configured in elasticsearch.yml (it is not), so the
+# registration always fails. The live volume tar is the actual backup mechanism.
 
 # --- Back up Docker volumes ---
 # tar against a live Elasticsearch / OpenSearch data dir produces "No such

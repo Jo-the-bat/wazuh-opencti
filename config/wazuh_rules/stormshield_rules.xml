@@ -35,7 +35,7 @@
 	<if_sid>103000</if_sid>
 	<field name="error">0</field>
 	<field name="msg">SYSTEM IDENT</field>
-	<description>$(fw) : Authentication succes from $(dstuser) with ip $(src)</description>
+	<description>$(fw) : Authentication success from $(user) with ip $(src)</description>
 	<mitre>
       <id>T1078</id>
     </mitre>
@@ -47,7 +47,7 @@
 	<options>alert_by_email</options>
 	<field name="error">4</field>
 	<field name="msg">Authentication request invalid</field>
-	<description>$(fw) : Authentication failed from $(dstuser) with ip $(src)</description>
+	<description>$(fw) : Authentication failed from $(user) with ip $(src)</description>
 	<mitre>
       <id>T1110</id>
     </mitre>
